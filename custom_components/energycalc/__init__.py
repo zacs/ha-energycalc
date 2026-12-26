@@ -67,6 +67,7 @@ _LOGGER = logging.getLogger(__name__)
 class EnergyCalcData:
     """Runtime data for an EnergyCalc config entry."""
 
+    # Keyed on unique ID, which unlike the entity ID survives a rename.
     energy_sensors: dict[str, PowerTotalEnergyIntegrationSensor] = field(
         default_factory=dict
     )
