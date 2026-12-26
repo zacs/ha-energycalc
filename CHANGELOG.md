@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [2.1.1] - 2026-12-26
 
 ### Fixed
 - From Home Assistant 2027.11, renaming an energy sensor's entity ID and then
