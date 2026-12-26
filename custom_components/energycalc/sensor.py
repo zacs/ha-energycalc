@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 from homeassistant.components.integration.sensor import IntegrationSensor
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
 from homeassistant.const import UnitOfTime
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.device import async_entity_id_to_device
 from homeassistant.helpers.device_registry import DeviceEntry
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -94,13 +94,23 @@ class PowerTotalEnergyIntegrationSensor(IntegrationSensor):
         """Register the sensor so the reset button can reach it."""
         await super().async_added_to_hass()
         if (entry := self.platform.config_entry) is not None:
-            entry.runtime_data.energy_sensors[self.entity_id] = self
+            entry.runtime_data.energy_sensors[self.unique_id] = self
 
     async def async_will_remove_from_hass(self) -> None:
         """Unregister the sensor."""
         if (entry := self.platform.config_entry) is not None:
-            entry.runtime_data.energy_sensors.pop(self.entity_id, None)
+            entry.runtime_data.energy_sensors.pop(self.unique_id, None)
         await super().async_will_remove_from_hass()
+
+    @callback
+    def async_entity_id_changed(self, old_entity_id: str) -> None:
+        """Let Home Assistant change the entity ID in place.
+
+        Nothing here is keyed on the entity ID, so there is nothing to update.
+        Until Home Assistant 2027.11, defining this method is what opts a custom
+        integration out of being removed and added again on a rename.
+        """
+        super().async_entity_id_changed(old_entity_id)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:

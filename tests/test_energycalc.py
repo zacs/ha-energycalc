@@ -393,10 +393,11 @@ async def test_reset_button_zeroes_sensors(hass: HomeAssistant) -> None:
 
     registry = er.async_get(hass)
     our_entities = er.async_entries_for_config_entry(registry, entry.entry_id)
-    sensor_id = next(e.entity_id for e in our_entities if e.domain == "sensor")
+    sensor_entry = next(e for e in our_entities if e.domain == "sensor")
+    sensor_id = sensor_entry.entity_id
     button_id = next(e.entity_id for e in our_entities if e.domain == "button")
 
-    sensor = entry.runtime_data.energy_sensors[sensor_id]
+    sensor = entry.runtime_data.energy_sensors[sensor_entry.unique_id]
     sensor._state = Decimal("1.234")
     sensor.async_write_ha_state()
     assert float(hass.states.get(sensor_id).state) > 0
@@ -412,6 +413,65 @@ async def test_reset_button_zeroes_sensors(hass: HomeAssistant) -> None:
 
     assert purge.called
     assert float(hass.states.get(sensor_id).state) == 0.0
+
+
+async def test_energy_sensor_rename_is_handled_in_place(hass: HomeAssistant) -> None:
+    """The reset button keeps tracking the right sensors across a rename."""
+    power_entities = ["sensor.outlet_1_power", "sensor.outlet_2_power"]
+    await _add_source_device(hass, power_entities)
+
+    entry = _energycalc_entry(power_entities)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    registry = er.async_get(hass)
+    our_entities = er.async_entries_for_config_entry(registry, entry.entry_id)
+    renamed, other = (e for e in our_entities if e.domain == "sensor")
+    button_id = next(e.entity_id for e in our_entities if e.domain == "button")
+
+    energy_sensors = entry.runtime_data.energy_sensors
+    sensor = next(
+        s for s in energy_sensors.values() if s.entity_id == renamed.entity_id
+    )
+    sensor._state = Decimal("1.234")
+    sensor.async_write_ha_state()
+
+    with patch.object(
+        sensor, "async_will_remove_from_hass", wraps=sensor.async_will_remove_from_hass
+    ) as removed:
+        registry.async_update_entity(
+            renamed.entity_id, new_entity_id="sensor.renamed_energy"
+        )
+        await hass.async_block_till_done()
+
+    # The running sensor moved to the new entity ID and kept its total.
+    assert not removed.called
+    assert hass.states.get(renamed.entity_id) is None
+    assert float(hass.states.get("sensor.renamed_energy").state) == 1.234
+
+    with patch(
+        "custom_components.energycalc.sensor."
+        "PowerTotalEnergyIntegrationSensor._async_purge_history"
+    ):
+        await hass.services.async_call(
+            "button", "press", {"entity_id": button_id}, blocking=True
+        )
+        assert float(hass.states.get("sensor.renamed_energy").state) == 0.0
+
+        # Disabling removes the sensor without unloading the config entry, so
+        # the button must forget it and still reset the remaining one.
+        registry.async_update_entity(
+            "sensor.renamed_energy", disabled_by=er.RegistryEntryDisabler.USER
+        )
+        await hass.async_block_till_done()
+        assert [s.entity_id for s in energy_sensors.values()] == [other.entity_id]
+
+        await hass.services.async_call(
+            "button", "press", {"entity_id": button_id}, blocking=True
+        )
+
+    assert float(hass.states.get(other.entity_id).state) == 0.0
 
 
 async def test_source_entity_rename_is_followed(hass: HomeAssistant) -> None:
@@ -776,10 +836,11 @@ async def test_reset_purges_recorded_history(hass: HomeAssistant) -> None:
 
     registry = er.async_get(hass)
     our_entities = er.async_entries_for_config_entry(registry, entry.entry_id)
-    sensor_id = next(e.entity_id for e in our_entities if e.domain == "sensor")
+    sensor_entry = next(e for e in our_entities if e.domain == "sensor")
+    sensor_id = sensor_entry.entity_id
     button_id = next(e.entity_id for e in our_entities if e.domain == "button")
 
-    sensor = entry.runtime_data.energy_sensors[sensor_id]
+    sensor = entry.runtime_data.energy_sensors[sensor_entry.unique_id]
     sensor._state = Decimal("42")
     sensor.async_write_ha_state()
 
@@ -819,12 +880,13 @@ async def test_reset_clears_long_term_statistics(
 
     registry = er.async_get(hass)
     our_entities = er.async_entries_for_config_entry(registry, entry.entry_id)
-    sensor_id = next(e.entity_id for e in our_entities if e.domain == "sensor")
+    sensor_entry = next(e for e in our_entities if e.domain == "sensor")
+    sensor_id = sensor_entry.entity_id
     button_id = next(e.entity_id for e in our_entities if e.domain == "button")
 
     now = dt_util.utcnow()
     start = now.replace(minute=now.minute - now.minute % 5, second=0, microsecond=0)
-    sensor = entry.runtime_data.energy_sensors[sensor_id]
+    sensor = entry.runtime_data.energy_sensors[sensor_entry.unique_id]
     sensor._state = Decimal("42")
     sensor.async_write_ha_state()
 
