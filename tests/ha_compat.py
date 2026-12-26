@@ -6,9 +6,9 @@ plugin (0.13.375) was built for 2026.10. This module bridges the two changes in
 it runs before pytest imports the installed plugins.
 
 Once a plugin release depends on homeassistant 2026.11 or newer, bump it in
-requirements_test.txt and delete this file, requirements_test_overrides.txt, the
-``addopts`` line in pytest.ini and the ``--override`` options in
-.github/workflows/tests.yaml and readme.md.
+requirements_test.txt and remove the ``-c`` line there. Then delete this file,
+requirements_test_overrides.txt, the ``addopts`` line in pytest.ini and the
+``--override`` options in .github/workflows/tests.yaml and readme.md.
 """
 
 # Home Assistant aliases httpx to httpx2 on import, which fails if one of the
