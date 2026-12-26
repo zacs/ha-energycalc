@@ -2,7 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
-## [2.1.0] - Unreleased
+## [Unreleased]
+
+### Fixed
+- From Home Assistant 2027.11, renaming an energy sensor's entity ID and then
+  disabling the sensor would have left it registered with the reset button, so
+  pressing the button would also have purged the disabled sensor's history.
+
+### Changed
+- Renaming an energy sensor's entity ID now updates the running sensor in place
+  instead of removing it and adding it again.
+
+## [2.1.0] - 2026-11-24
 
 **Requires Home Assistant 2026.11.0 or newer.** If you're staying on Home
 Assistant 2026.8 to 2026.10, keep using EnergyCalc 2.0.1. The readme lists
@@ -12,13 +23,8 @@ each Home Assistant release.
 ### Fixed
 - Energy sensors failed to be created on Home Assistant 2026.11 with
   `IntegrationSensor.__init__() missing 1 required keyword-only argument: 'device_class'`.
-- From Home Assistant 2027.11, renaming an energy sensor's entity ID and then
-  disabling the sensor would have left it registered with the reset button, so
-  pressing the button would also have purged the disabled sensor's history.
 
 ### Changed
-- Renaming an energy sensor's entity ID now updates the running sensor in place
-  instead of removing it and adding it again.
 - Power sensors without a device class now get the energy device class from
   Home Assistant's integration sensor instead of from EnergyCalc's own
   fallback. One visible difference: if a source sensor's unit changes after its
