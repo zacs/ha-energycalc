@@ -1,0 +1,9 @@
+# Temporary: no pytest-homeassistant-custom-component release targets Home
+# Assistant 2026.11 yet, so the versions it pins have to be overridden. See
+# tests/ha_compat.py for the other half of the workaround and for when to remove
+# both. Install with:
+#
+#   uv pip install -r requirements_test.txt --override requirements_test_overrides.txt
+homeassistant==2026.11.3
+# Pinned by both the plugin and Home Assistant's package_constraints.txt.
+pydantic==2.14.1

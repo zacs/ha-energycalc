@@ -225,9 +225,12 @@ Issues and pull requests are welcome! Please check the existing issues before cr
 
 ### Running the tests
 
+The tests need Python 3.14 and [uv](https://docs.astral.sh/uv/), because pip
+can't override the Home Assistant version that the pytest plugin pins.
+
 ```bash
-python3 -m venv venv
-venv/bin/pip install -r requirements_test.txt
+uv venv --python 3.14 venv
+uv pip install --python venv -r requirements_test.txt --override requirements_test_overrides.txt
 venv/bin/python -m pytest
 ```
 

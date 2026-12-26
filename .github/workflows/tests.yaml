@@ -17,14 +17,16 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.14"
-          cache: pip
-          cache-dependency-path: requirements_test.txt
 
+      # uv rather than pip, because pip can't override the plugin's pins.
       - name: Install dependencies
-        run: pip install -r requirements_test.txt
+        run: |
+          pip install uv
+          uv venv --python 3.14 venv
+          uv pip install --python venv -r requirements_test.txt --override requirements_test_overrides.txt
 
       - name: Run tests
-        run: python -m pytest
+        run: venv/bin/python -m pytest
 
   hassfest:
     name: Hassfest

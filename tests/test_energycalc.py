@@ -4,14 +4,23 @@ from __future__ import annotations
 
 from datetime import timedelta
 from decimal import Decimal
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
 from homeassistant import config_entries
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.exceptions import ServiceValidationError
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.helpers import (
+    area_registry as ar,
+    category_registry as cr,
+    device_registry as dr,
+    entity_registry as er,
+    floor_registry as fr,
+    issue_registry as ir,
+    label_registry as lr,
+)
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
@@ -32,6 +41,7 @@ from custom_components.energycalc.const import (
 from custom_components.energycalc.discovery import PowerDeviceDiscovery
 
 SOURCE_DOMAIN = "fake_pdu"
+STORED_AT = "2026-07-01T00:00:00+00:00"
 
 
 async def _add_source_device(
@@ -95,7 +105,7 @@ async def test_entities_link_to_source_device_without_owning_it(
 ) -> None:
     """Entities show on the source device without EnergyCalc owning a device."""
     power_entities = ["sensor.outlet_1_power", "sensor.outlet_2_power"]
-    device, _ = await _add_source_device(hass, power_entities)
+    device, source_entry = await _add_source_device(hass, power_entities)
 
     entry = _energycalc_entry(power_entities)
     entry.add_to_hass(hass)
@@ -115,7 +125,7 @@ async def test_entities_link_to_source_device_without_owning_it(
         assert registry_entry.device_id == device.id, registry_entry.entity_id
 
     refreshed = device_registry.async_get(device.id)
-    assert entry.entry_id not in refreshed.config_entries
+    assert refreshed.config_entry_id == source_entry.entry_id
     assert dr.async_entries_for_config_entry(device_registry, entry.entry_id) == []
 
 
@@ -178,40 +188,168 @@ async def test_energy_sensor_without_source_device_class(hass: HomeAssistant) ->
     assert sensor.device_id is None
 
 
-async def test_migration_detaches_device_and_rekeys_entities(
-    hass: HomeAssistant,
-) -> None:
-    """A pre-2.0 entry is detached from the source device and re-keyed."""
-    power_entities = ["sensor.outlet_1_power", "sensor.outlet_2_power"]
-    device, _ = await _add_source_device(hass, power_entities)
+def _stored_device(
+    device_id: str, config_entries: list[MockConfigEntry], **kwargs: Any
+) -> dict[str, Any]:
+    """Build a device as Home Assistant 2026.7 stored it.
 
+    Back then a device could still belong to several config entries.
+    """
+    return {
+        "area_id": None,
+        "config_entries": [entry.entry_id for entry in config_entries],
+        "config_entries_subentries": {
+            entry.entry_id: [None] for entry in config_entries
+        },
+        "configuration_url": None,
+        "connections": [],
+        "created_at": STORED_AT,
+        "disabled_by": None,
+        "entry_type": None,
+        "hw_version": None,
+        "id": device_id,
+        "identifiers": [],
+        "labels": [],
+        "manufacturer": None,
+        "model": None,
+        "model_id": None,
+        "modified_at": STORED_AT,
+        "name_by_user": None,
+        "name": None,
+        "primary_config_entry": config_entries[0].entry_id,
+        "serial_number": None,
+        "sw_version": None,
+        "via_device_id": None,
+        **kwargs,
+    }
+
+
+def _stored_entity(
+    entity_id: str, unique_id: str, config_entry: MockConfigEntry, device_id: str
+) -> dict[str, Any]:
+    """Build an entity as Home Assistant 2026.7 stored it."""
+    object_id = entity_id.partition(".")[2]
+    name = object_id.replace("_", " ").title()
+    return {
+        "aliases": [],
+        "aliases_v2": [None],
+        "area_id": None,
+        "capabilities": None,
+        "categories": {},
+        "config_entry_id": config_entry.entry_id,
+        "config_subentry_id": None,
+        "created_at": STORED_AT,
+        "device_class": None,
+        "device_id": device_id,
+        "disabled_by": None,
+        "entity_category": None,
+        "entity_id": entity_id,
+        "has_entity_name": False,
+        "hidden_by": None,
+        "icon": None,
+        "id": f"registry-id-{object_id}",
+        "labels": [],
+        "modified_at": STORED_AT,
+        "name": None,
+        "object_id_base": name,
+        "options": {},
+        "original_device_class": None,
+        "original_icon": None,
+        "original_name": name,
+        "platform": config_entry.domain,
+        "previous_unique_id": None,
+        "suggested_object_id": None,
+        "supported_features": 0,
+        "translation_key": None,
+        "unique_id": unique_id,
+        "unit_of_measurement": None,
+    }
+
+
+@pytest.mark.parametrize("load_registries", [False])
+async def test_migration_detaches_device_and_rekeys_entities(
+    hass: HomeAssistant, hass_storage: dict[str, Any]
+) -> None:
+    """A pre-2.0 entry is detached from the source device and re-keyed.
+
+    Pre-2.0 entries co-owned the source device. Home Assistant 2026.8 limited
+    devices to one config entry, so that state can't be created through the
+    device registry anymore. It only exists in registries stored by an older
+    version, which Home Assistant splits into one device per config entry when
+    it loads them. Start from such a stored registry, as an upgrade does.
+    """
+    power_entities = ["sensor.outlet_1_power", "sensor.outlet_2_power"]
+
+    source_entry = MockConfigEntry(domain=SOURCE_DOMAIN, title="Fake PDU")
+    source_entry.add_to_hass(hass)
     entry = _energycalc_entry(power_entities, minor_version=1)
     entry.add_to_hass(hass)
+
+    # EnergyCalc co-owned the source device and keyed its entities on their
+    # position in the power entity list.
+    hass_storage[dr.STORAGE_KEY] = {
+        "version": 1,
+        "minor_version": 12,
+        "key": dr.STORAGE_KEY,
+        "data": {
+            "devices": [
+                _stored_device(
+                    "co-owned-device",
+                    [source_entry, entry],
+                    identifiers=[[SOURCE_DOMAIN, "pdu-1"]],
+                    name="Fake PDU",
+                    manufacturer="Ubiquiti",
+                )
+            ],
+            "deleted_devices": [],
+        },
+    }
+    hass_storage[er.STORAGE_KEY] = {
+        "version": 1,
+        "minor_version": 22,
+        "key": er.STORAGE_KEY,
+        "data": {
+            "entities": [
+                _stored_entity(entity_id, unique_id, config_entry, "co-owned-device")
+                for entity_id, unique_id, config_entry in (
+                    ("sensor.outlet_1_power", "outlet_1_power", source_entry),
+                    ("sensor.outlet_2_power", "outlet_2_power", source_entry),
+                    ("sensor.outlet_1_energy", f"{entry.entry_id}_energy_0", entry),
+                    ("sensor.outlet_2_energy", f"{entry.entry_id}_energy_1", entry),
+                    (
+                        "button.reset_fake_pdu_energy",
+                        f"{entry.unique_id}_reset_button",
+                        entry,
+                    ),
+                )
+            ],
+            "deleted_entities": [],
+        },
+    }
+    # Registries are loaded before Home Assistant is running.
+    hass.set_state(CoreState.not_running)
+    dr.async_setup(hass)
+    for registry_module in (ar, cr, dr, er, fr, ir, lr):
+        await registry_module.async_load(hass)
+    hass.set_state(CoreState.running)
 
     device_registry = dr.async_get(hass)
     registry = er.async_get(hass)
 
-    # Recreate the pre-2026.8 state: EnergyCalc co-owned the source device and
-    # keyed its entities on their position in the power entity list.
-    device_registry.async_update_device(device.id, add_config_entry_id=entry.entry_id)
-    for index in range(len(power_entities)):
-        registry.async_get_or_create(
-            "sensor",
-            DOMAIN,
-            f"{entry.entry_id}_energy_{index}",
-            suggested_object_id=f"outlet_{index + 1}_energy",
-            config_entry=entry,
-            device_id=device.id,
-        )
-    registry.async_get_or_create(
-        "button",
-        DOMAIN,
-        f"{entry.unique_id}_reset_button",
-        suggested_object_id="reset_fake_pdu_energy",
-        config_entry=entry,
-        device_id=device.id,
+    # Home Assistant left EnergyCalc with its own copy of the source device, and
+    # moved its entities there.
+    (device,) = dr.async_entries_for_config_entry(
+        device_registry, source_entry.entry_id
     )
-    await hass.async_block_till_done()
+    (duplicate,) = dr.async_entries_for_config_entry(device_registry, entry.entry_id)
+    assert duplicate.id != device.id
+    assert duplicate.identifiers == device.identifiers
+    for config_entry, owned_device, count in (
+        (source_entry, device, 2),
+        (entry, duplicate, 3),
+    ):
+        entities = er.async_entries_for_config_entry(registry, config_entry.entry_id)
+        assert [e.device_id for e in entities] == [owned_device.id] * count
 
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
@@ -220,7 +358,8 @@ async def test_migration_detaches_device_and_rekeys_entities(
     assert entry.minor_version == 2
 
     refreshed = device_registry.async_get(device.id)
-    assert entry.entry_id not in refreshed.config_entries
+    assert refreshed.config_entry_id == source_entry.entry_id
+    assert device_registry.async_get(duplicate.id) is None
     assert dr.async_entries_for_config_entry(device_registry, entry.entry_id) == []
 
     our_entities = er.async_entries_for_config_entry(registry, entry.entry_id)
@@ -497,8 +636,9 @@ async def test_source_entity_moved_to_another_device(hass: HomeAssistant) -> Non
 
     # Still no device ownership anywhere.
     assert dr.async_entries_for_config_entry(device_registry, entry.entry_id) == []
-    assert entry.entry_id not in device_registry.async_get(device.id).config_entries
-    assert entry.entry_id not in device_registry.async_get(other_device.id).config_entries
+    for device_id in (device.id, other_device.id):
+        refreshed = device_registry.async_get(device_id)
+        assert refreshed.config_entry_id == source_entry.entry_id
 
 
 async def test_unload_entry(hass: HomeAssistant) -> None:
